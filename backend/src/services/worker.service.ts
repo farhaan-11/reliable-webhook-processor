@@ -8,6 +8,7 @@ type ClaimedEvent = {
   orderId: string;
   simulate?: string;
   attemptNumber: number;
+  maxAttempts: number;
 };
 
 @Injectable()
@@ -44,14 +45,19 @@ export class WorkerService {
     this.running = false;
   }
 
-  // one tick: claim, run handler, mark succeeded.
+  // one tick: claim, run handler, mark succeeded or failed.
   private async tick(): Promise<void> {
     const claimed = await this.claim();
     if (!claimed) return;
 
     this.log.log(`claimed ${claimed.eventId} (attempt ${claimed.attemptNumber})`);
-    await this.handler.run(claimed);
-    await this.markSuccess(claimed);
+
+    try {
+      await this.handler.run(claimed);
+      await this.markSuccess(claimed);
+    } catch (err: any) {
+      await this.markFailure(claimed, err);
+    }
   }
 
   // transaction A: lock one pending row, mark processing, open attempt row.
@@ -61,7 +67,7 @@ export class WorkerService {
       await client.query('BEGIN');
 
       const picked = await client.query(
-        `SELECT event_id, payload, attempt_count
+        `SELECT event_id, payload, attempt_count, max_attempts
          FROM events
          WHERE state = 'pending' AND next_attempt_at <= now()
          ORDER BY next_attempt_at
@@ -102,6 +108,7 @@ export class WorkerService {
         orderId: row.payload.orderId,
         simulate: row.payload.simulate,
         attemptNumber,
+        maxAttempts: row.max_attempts,
       };
     } catch (err) {
       await client.query('ROLLBACK');
@@ -140,6 +147,53 @@ export class WorkerService {
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  // transaction C: failed attempt — retry with backoff, or give up.
+  private async markFailure(e: ClaimedEvent, err: Error): Promise<void> {
+    const isDone = e.attemptNumber >= e.maxAttempts;
+    const nextState = isDone ? 'permanently_failed' : 'pending';
+    const backoffSec = Math.min(2 ** e.attemptNumber, 60);
+    const nextAttemptAt = new Date(Date.now() + backoffSec * 1000);
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      await client.query(
+        `UPDATE events
+         SET state = $1,
+             next_attempt_at = $2,
+             last_error = $3,
+             locked_by = NULL,
+             locked_until = NULL,
+             updated_at = now()
+         WHERE event_id = $4`,
+        [nextState, nextAttemptAt, err.message, e.eventId],
+      );
+
+      await client.query(
+        `UPDATE event_attempts
+         SET finished_at = now(),
+             result = 'failure',
+             error = $1
+         WHERE event_id = $2 AND attempt_number = $3`,
+        [err.message, e.eventId, e.attemptNumber],
+      );
+
+      await client.query('COMMIT');
+
+      if (isDone) {
+        this.log.warn(`${e.eventId} permanently failed after ${e.attemptNumber} attempts`);
+      } else {
+        this.log.warn(`${e.eventId} failed (attempt ${e.attemptNumber}), retry in ${backoffSec}s`);
+      }
+    } catch (dbErr) {
+      await client.query('ROLLBACK');
+      throw dbErr;
     } finally {
       client.release();
     }

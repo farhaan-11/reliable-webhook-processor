@@ -1,11 +1,18 @@
-// I am the worker entry point. Phase 3 me iska real polling loop aayega.
-// Abhi stub hai — bas container alive rakhta hai smoke test ke liye.
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from './app.module.js';
+import { WorkerService } from './services/worker.service.js';
 
-const workerId = process.env.WORKER_ID ?? 'worker-unknown';
+async function bootstrap() {
+  // standalone context = DI + services, no HTTP port
+  const app = await NestFactory.createApplicationContext(AppModule);
+  const worker = app.get(WorkerService);
 
-console.log(`[${workerId}] worker started, waiting for Phase 3 implementation`);
+  // docker stop sends SIGTERM, Ctrl+C sends SIGINT
+  process.on('SIGTERM', () => worker.stop());
+  process.on('SIGINT', () => worker.stop());
 
-// I keep the process alive so Docker doesn't restart it in a loop.
-setInterval(() => {
-  console.log(`[${workerId}] still alive`);
-}, 30000);
+  await worker.start();   // returns once stop() flips the flag
+  await app.close();
+}
+
+await bootstrap();

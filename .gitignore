@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.next/
+build/
+
+# Env files (secrets)
+.env
+.env.local
+.env.*.local
+
+# Coverage reports
+coverage/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# AI-agent injected files (Next re-creates on every `next dev`)
+AGENTS.md
+
+# Project planning files (local only — per AGENT.md)
+CLAUDE.md
+AGENT.md
+PLAN.md
+REFERENCE.md
+Surpluss_Assessment_Reliable_Webhook_Processor.pdf

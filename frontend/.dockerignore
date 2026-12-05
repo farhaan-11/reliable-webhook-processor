@@ -1,0 +1,19 @@
+# Deps — installed fresh inside the container
+node_modules
+
+# Build artifacts — built fresh inside the container
+.next
+
+# VCS
+.git
+
+# Env files (secrets)
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+
+# AI-agent injected files (Next re-creates on every `next dev`)
+AGENTS.md

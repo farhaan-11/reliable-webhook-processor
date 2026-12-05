@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: webhooks
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d webhooks"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  backend-api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/webhooks
+      PORT: 3000
+    ports:
+      - "3001:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker-1:
+    build: ./backend
+    command: ["node", "dist/worker.js"]
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/webhooks
+      WORKER_ID: worker-1
+      LEASE_TIMEOUT_MS: 30000
+      MAX_ATTEMPTS: 5
+      POLL_INTERVAL_MS: 1000
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker-2:
+    build: ./backend
+    command: ["node", "dist/worker.js"]
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/webhooks
+      WORKER_ID: worker-2
+      LEASE_TIMEOUT_MS: 30000
+      MAX_ATTEMPTS: 5
+      POLL_INTERVAL_MS: 1000
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend-api:3000
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:

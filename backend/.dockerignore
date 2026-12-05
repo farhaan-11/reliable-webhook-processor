@@ -1,0 +1,27 @@
+# Deps — installed fresh inside the container
+node_modules
+
+# Build artifacts — built fresh inside the container
+dist
+tsconfig.tsbuildinfo
+
+# VCS
+.git
+
+# Logs and coverage
+*.log
+coverage
+
+# Env files (secrets)
+.env
+.env.local
+.env.*.local
+
+# Tests — not needed at runtime
+test
+vitest.config.ts
+vitest.config.e2e.ts
+
+# AI-agent injected files
+AGENTS.md
+CLAUDE.md

@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Standalone output bundles only what the runtime needs, so the
+  // Docker image doesn't carry node_modules or dev-time files.
+  output: 'standalone',
   cacheComponents: true,
   partialPrefetching: true,
 };

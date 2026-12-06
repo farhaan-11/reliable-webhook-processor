@@ -95,6 +95,71 @@ table.events td.last-error {
   color: #8a1f1f;
 }
 
+.badge-success {
+  background: #d4f5d4;
+  color: #1f6b1f;
+}
+
+.badge-failure {
+  background: #f7d4d4;
+  color: #8a1f1f;
+}
+
+.chevron {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0 0.4rem 0 0;
+  font-size: 0.75rem;
+  color: #555;
+}
+
+.chevron:hover {
+  color: #000;
+}
+
+tr.attempts-row > td {
+  background: #fafafa;
+  padding: 0.6rem 1rem 0.9rem 1rem;
+}
+
+.attempts-status {
+  margin: 0;
+  color: #666;
+  font-style: italic;
+}
+
+.attempts-status.error {
+  color: #b00020;
+  font-style: normal;
+}
+
+table.attempts {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  background: #fff;
+}
+
+table.attempts th,
+table.attempts td {
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid #eee;
+  text-align: left;
+  vertical-align: top;
+}
+
+table.attempts th {
+  background: #f0f0f0;
+  font-weight: 600;
+}
+
+table.attempts td.attempt-error {
+  color: #666;
+  font-family: monospace;
+  font-size: 0.8rem;
+}
+
 .retry-btn {
   padding: 0.3rem 0.7rem;
   border: 1px solid #333;

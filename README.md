@@ -86,3 +86,65 @@ Two important ideas:
 - **One event per worker tick** — if a worker crashes, only one event is in progress at that moment. Picking a batch would lose more if a worker crashes.
 - **`max_attempts` lives on the row, not in env** — a manual retry can hand the row a fresh budget without a service restart.
 - **Fencing guard left for later** — I know there is a gap in `markSuccess` / `markFailure`. The PK on `processed_orders` keeps correctness safe, and I did not want to add a lease-renewal pattern just to tidy state.
+
+## Demo scenarios
+
+The ops page at http://localhost:3000 shows every event's state, attempts, errors and history — open it and use it to verify each scenario below. Each POST goes to the backend on port 3001.
+
+### 1. Duplicate event
+
+Send the same event twice. The ops page shows one row, `state=succeeded`, `attempt_count=1`.
+
+```powershell
+$b = '{"eventId":"evt_demo_dup","type":"order.created","data":{"orderId":"ORD-D1","customerId":"CUS-1","simulate":"ok"}}'
+Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $b -ContentType "application/json" -UseBasicParsing
+Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $b -ContentType "application/json" -UseBasicParsing
+```
+
+### 2. Temporary failure
+
+Fails twice, succeeds on the third try. After ~15s the state is `succeeded` with 3 attempts. Expand the row to see two `failure` rows and one `success`.
+
+```powershell
+$b = '{"eventId":"evt_demo_temp","type":"payment.received","data":{"orderId":"ORD-D2","customerId":"CUS-2","simulate":"fail_then_succeed:2"}}'
+Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $b -ContentType "application/json" -UseBasicParsing
+```
+
+### 3. Permanent failure
+
+Fails every attempt. After ~45s (5 attempts with exponential backoff) the state is `permanently_failed`.
+
+```powershell
+$b = '{"eventId":"evt_demo_perm","type":"order.cancelled","data":{"orderId":"ORD-D3","customerId":"CUS-3","simulate":"always_fail"}}'
+Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $b -ContentType "application/json" -UseBasicParsing
+```
+
+Click **Retry** on the ops page to give the event a fresh budget — attempt numbers keep growing (Stretch #8).
+
+### 4. Parallel processing
+
+Three slow events sent at once. Both `worker-1` and `worker-2` show up in the attempt rows — the events are spread across both workers, not picked up by one.
+
+```powershell
+$e1 = '{"eventId":"evt_demo_par1","type":"order.created","data":{"orderId":"ORD-P1","customerId":"CUS-1","simulate":"slow:5"}}'
+$e2 = '{"eventId":"evt_demo_par2","type":"shipment.updated","data":{"orderId":"ORD-P2","customerId":"CUS-2","simulate":"slow:5"}}'
+$e3 = '{"eventId":"evt_demo_par3","type":"refund.issued","data":{"orderId":"ORD-P3","customerId":"CUS-3","simulate":"slow:5"}}'
+Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $e1 -ContentType "application/json" -UseBasicParsing
+Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $e2 -ContentType "application/json" -UseBasicParsing
+Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $e3 -ContentType "application/json" -UseBasicParsing
+```
+
+### 5. Worker crash
+
+Send a slow event. Find which worker claimed it, kill that worker, then wait ~60s. The ops page ends with `state=succeeded`, `attempt_count=2`, and `last_error='worker crashed (lease expired)'`. One `processed_orders` row, not two.
+
+```powershell
+$b = '{"eventId":"evt_demo_crash","type":"inventory.changed","data":{"orderId":"ORD-D5","customerId":"CUS-7","simulate":"slow:20"}}'
+Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $b -ContentType "application/json" -UseBasicParsing
+
+Start-Sleep -Seconds 3
+docker compose exec postgres psql -U postgres -d webhooks -c "SELECT locked_by FROM events WHERE event_id='evt_demo_crash';"
+docker compose kill worker-2  # replace with whatever locked_by showed
+```
+
+Workers run with `restart: unless-stopped`, so the killed worker comes back within a few seconds. The reclaim still works either way.

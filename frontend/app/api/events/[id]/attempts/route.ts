@@ -7,7 +7,9 @@ export async function GET(
   const { id } = await params;
   const backendUrl = process.env.BACKEND_URL;
 
-  const res = await fetch(`${backendUrl}/events/${id}/attempts`);
+  const res = await fetch(
+    `${backendUrl}/events/${encodeURIComponent(id)}/attempts`,
+  );
   const body = await res.text();
   return new Response(body, {
     status: res.status,

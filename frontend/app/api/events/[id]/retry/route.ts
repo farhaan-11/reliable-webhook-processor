@@ -7,7 +7,7 @@ export async function POST(
   const { id } = await params;
   const backendUrl = process.env.BACKEND_URL;
 
-  const res = await fetch(`${backendUrl}/events/${id}/retry`, {
+  const res = await fetch(`${backendUrl}/events/${encodeURIComponent(id)}/retry`, {
     method: 'POST',
   });
   const body = await res.text();

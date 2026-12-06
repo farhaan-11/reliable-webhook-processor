@@ -51,7 +51,7 @@ export function EventsTable({
     setRetrying((prev) => new Set(prev).add(eventId));
     startTransition(async () => {
       try {
-        const res = await fetch(`/api/events/${eventId}/retry`, {
+        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/retry`, {
           method: 'POST',
         });
         if (!res.ok) {
@@ -77,8 +77,29 @@ export function EventsTable({
     }
   }, [isPending, retrying]);
 
+  async function loadAttempts(eventId: string) {
+    try {
+      const res = await fetch(
+        `/api/events/${encodeURIComponent(eventId)}/attempts`,
+      );
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      const data: Attempt[] = await res.json();
+      setAttemptsMap((prev) => ({ ...prev, [eventId]: data }));
+    } catch {
+      setAttemptsMap((prev) => ({ ...prev, [eventId]: 'error' }));
+    }
+  }
+
+  // When the table gets fresh rows (Refresh, Retry), I reload every open
+  // attempts panel too, so it never shows older history than its row.
+  useEffect(() => {
+    for (const e of events) {
+      if (expanded.has(e.eventId)) loadAttempts(e.eventId);
+    }
+  }, [events]);
+
   // Steps: open -> fetch; close -> just collapse.
-  async function toggle(eventId: string) {
+  function toggle(eventId: string) {
     const isOpen = expanded.has(eventId);
     if (isOpen) {
       setExpanded((prev) => {
@@ -91,14 +112,7 @@ export function EventsTable({
 
     setExpanded((prev) => new Set(prev).add(eventId));
     setAttemptsMap((prev) => ({ ...prev, [eventId]: 'loading' }));
-    try {
-      const res = await fetch(`/api/events/${eventId}/attempts`);
-      if (!res.ok) throw new Error(`status ${res.status}`);
-      const data: Attempt[] = await res.json();
-      setAttemptsMap((prev) => ({ ...prev, [eventId]: data }));
-    } catch {
-      setAttemptsMap((prev) => ({ ...prev, [eventId]: 'error' }));
-    }
+    loadAttempts(eventId);
   }
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));

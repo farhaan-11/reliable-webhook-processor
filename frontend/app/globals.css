@@ -1,4 +1,144 @@
 body {
   font-family: sans-serif;
   margin: 2rem;
+  color: #222;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.refresh-btn {
+  padding: 0.4rem 0.9rem;
+  border: 1px solid #333;
+  background: #fff;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.refresh-btn:hover {
+  background: #f0f0f0;
+}
+
+.error {
+  color: #b00020;
+}
+
+.empty {
+  color: #666;
+  font-style: italic;
+}
+
+table.events {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+table.events th,
+table.events td {
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid #ddd;
+  text-align: left;
+  vertical-align: top;
+}
+
+table.events th {
+  background: #f5f5f5;
+  font-weight: 600;
+}
+
+table.events td.last-error {
+  color: #666;
+  font-family: monospace;
+  font-size: 0.85rem;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 3px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.badge-pending {
+  background: #fff4cc;
+  color: #7a5c00;
+}
+
+.badge-processing {
+  background: #d7e8ff;
+  color: #1f4e8a;
+}
+
+.badge-succeeded {
+  background: #d4f5d4;
+  color: #1f6b1f;
+}
+
+.badge-permanently_failed {
+  background: #f7d4d4;
+  color: #8a1f1f;
+}
+
+.retry-btn {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid #333;
+  background: #fff;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.retry-btn:disabled {
+  color: #aaa;
+  border-color: #ccc;
+  cursor: not-allowed;
+}
+
+.pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 1rem;
+  font-size: 0.9rem;
+}
+
+.page-label {
+  color: #555;
+}
+
+.page-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.page-nav {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid #333;
+  text-decoration: none;
+  color: #222;
+}
+
+.page-nav:hover {
+  background: #f0f0f0;
+}
+
+.page-nav.disabled {
+  color: #aaa;
+  border-color: #ccc;
+  cursor: not-allowed;
+}
+
+.page-of {
+  color: #555;
 }

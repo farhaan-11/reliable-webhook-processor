@@ -148,3 +148,36 @@ docker compose kill worker-2  # replace with whatever locked_by showed
 ```
 
 Workers run with `restart: unless-stopped`, so the killed worker comes back within a few seconds. The reclaim still works either way.
+
+## What I'd do next
+
+In priority order, if I had more time:
+
+- **Add the fencing guard** to `markSuccess` / `markFailure` — a `WHERE locked_by = $workerId` on those updates closes the `slow:N` > lease gap I already know about. Safety first.
+- **A retry unit test on the worker service** with time injected so the 2^n backoff waits don't make it slow and flaky. This is the biggest untested piece of the system.
+- **Burst 500 scenario** — the stretch I skipped. Run it, measure throughput, tune `POLL_INTERVAL_MS` if the two workers can't keep up.
+- **Basic health and metrics** — a `/health` endpoint, and simple counters per worker for events claimed, succeeded, failed, and reclaimed.
+- **Alerting** — trigger when the `permanently_failed` count jumps, or a lease has been stuck for too long.
+
+Safety gap first, then the missing test, then scale, then visibility, then alerts.
+
+## Tests
+
+Three test files live next to the source under `backend/src/`. All use Vitest.
+
+- `db/db.spec.ts` — the pool connects and all three tables exist. Sanity check.
+- `controllers/events.controller.spec.ts` — ten parallel POSTs with the same `eventId` end with one `events` row; two sequential POSTs with different payloads end with the first payload winning. Covers duplicate protection at the HTTP layer.
+- `services/handler.service.spec.ts` — calling the handler twice for the same event ends with one `processed_orders` row, not two. Covers duplicate protection at the processing layer, and Req 6's rule that recovery must not produce a second row even if the crash happened after the insert went through.
+
+To run them:
+
+```powershell
+$env:DATABASE_URL="postgres://postgres:postgres@localhost:5432/webhooks"
+cd backend
+npm test
+```
+
+Two things to know:
+
+- The Postgres container needs to be up (`docker compose up -d postgres`).
+- Each `beforeEach` runs `TRUNCATE` on all three tables, so running tests wipes any demo rows. Re-send the demo if you want them back.

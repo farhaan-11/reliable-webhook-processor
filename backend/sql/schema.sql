@@ -17,7 +17,7 @@ CREATE TABLE events (
   -- how many times a worker has tried this event
   attempt_count INT NOT NULL DEFAULT 0,
 
-  -- retry budget for this row; manual retry resets this
+  -- retry budget for this row; the API fills it from MAX_ATTEMPTS on insert and manual retry
   max_attempts INT NOT NULL DEFAULT 5,
 
   -- the earliest time a worker is allowed to pick this row
@@ -60,7 +60,7 @@ CREATE TABLE processed_orders (
 
 -- event_attempts: one row per processing attempt.
 -- I insert it when the worker starts and update it when the attempt finishes.
--- If the worker crashes mid-attempt, finished_at and result stay NULL.
+-- If the worker crashes mid-attempt, the reclaiming worker closes the row as a failure.
 CREATE TABLE event_attempts (
   -- synthetic id, easier to reference in queries than a composite key
   id BIGSERIAL PRIMARY KEY,
@@ -77,7 +77,7 @@ CREATE TABLE event_attempts (
   -- when the worker claimed the row
   started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-  -- NULL while in progress; set when the attempt ends, or stays NULL if the worker crashed
+  -- NULL while in progress; set when the attempt ends or when a crashed attempt is reclaimed
   finished_at TIMESTAMPTZ,
 
   -- filled in at the end of the attempt

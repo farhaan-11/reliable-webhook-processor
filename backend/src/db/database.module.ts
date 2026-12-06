@@ -1,10 +1,10 @@
 import { Global, Module } from '@nestjs/common';
 import { Pool } from 'pg';
 
-//  use this string to register the pool and to inject it later.
+// I use this string to register the pool and to inject it later.
 export const PG_POOL = 'PG_POOL';
 
-//  build the pool from DATABASE_URL and attach an error handler
+// I build the pool from DATABASE_URL and attach an error handler
 // so idle-connection errors never crash the process.
 const pgPoolProvider = {
   provide: PG_POOL,

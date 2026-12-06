@@ -1,6 +1,6 @@
 import { Test } from '@nestjs/testing';
 import type { Pool } from 'pg';
-import { DatabaseModule, PG_POOL } from './database.module';
+import { DatabaseModule, PG_POOL } from './database.module.js';
 
 // Sanity: boot the DatabaseModule, grab the pool, hit postgres,
 // confirm our 3 tables are there. If this passes, real tests can trust the plumbing.

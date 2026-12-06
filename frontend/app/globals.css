@@ -56,6 +56,11 @@ table.events th {
   font-weight: 600;
 }
 
+table.events td.type-cell {
+  color: #666;
+  font-size: 0.85rem;
+}
+
 table.events td.last-error {
   color: #666;
   font-family: monospace;

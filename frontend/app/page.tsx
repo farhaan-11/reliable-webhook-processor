@@ -91,7 +91,7 @@ function EventsTable({ data, page }: { data: EventsResponse; page: number }) {
           {events.map((e) => (
             <tr key={e.eventId}>
               <td>{e.eventId}</td>
-              <td>{e.type}</td>
+              <td className="type-cell">{e.type}</td>
               <td>
                 <span className={`badge badge-${e.state}`}>{e.state}</span>
               </td>

@@ -66,7 +66,7 @@ Two important ideas:
 - **One `pending` state for both fresh and retry-wait rows** — the difference is just `next_attempt_at <= now()`. Fewer states to keep in my head.
 - **I store the event body as `type TEXT` + `payload JSONB`** — I can filter on `type` and put an index on it, while the shape of the payload can change without a schema change.
 - **One event per worker tick** — if a worker crashes, only one event is in progress at that moment. Picking a batch would lose more if a worker crashes.
-- **`max_attempts` lives on the row, not in env** — a manual retry can hand the row a fresh budget without a service restart.
+- **Retry limit comes from the `MAX_ATTEMPTS` env (default 5) and is copied onto each row** — the API writes it into `events.max_attempts` on insert and on manual retry. Workers read the budget from the row, so an event keeps the budget it started with even if the env changes.
 - **Fencing guard left for later** — I know there is a gap in `markSuccess` / `markFailure`. The PK on `processed_orders` keeps correctness safe, and I did not want to add a lease-renewal pattern just to tidy state.
 
 ## Demo scenarios

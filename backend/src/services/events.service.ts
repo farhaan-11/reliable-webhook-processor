@@ -40,16 +40,19 @@ export interface EventAttempt {
 
 @Injectable()
 export class EventsService {
+  // I write this retry budget onto each new event and on every manual retry.
+  private readonly maxAttempts = Number(process.env.MAX_ATTEMPTS ?? 5);
+
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
 
   // I insert the event. ON CONFLICT silently skips if this event_id already exists.
   // Returns true for a new row, false for a duplicate.
   async save({ eventId, type, data }: WebhookDto): Promise<boolean> {
     const result = await this.pool.query(
-      `INSERT INTO events (event_id, type, payload)
-       VALUES ($1, $2, $3)
+      `INSERT INTO events (event_id, type, payload, max_attempts)
+       VALUES ($1, $2, $3, $4)
        ON CONFLICT (event_id) DO NOTHING`,
-      [eventId, type, JSON.stringify(data)],
+      [eventId, type, JSON.stringify(data), this.maxAttempts],
     );
 
     return result.rowCount === 1;
@@ -119,12 +122,12 @@ export class EventsService {
       `UPDATE events
           SET state           = 'pending',
               attempt_count   = 0,
-              max_attempts    = 5,
+              max_attempts    = $2,
               next_attempt_at = now(),
               last_error      = NULL,
               updated_at      = now()
         WHERE event_id = $1 AND state = 'permanently_failed'`,
-      [eventId],
+      [eventId, this.maxAttempts],
     );
 
     if (updated.rowCount === 1) return;

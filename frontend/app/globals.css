@@ -135,7 +135,6 @@ tr.attempts-row > td {
 }
 
 table.attempts {
-  width: 100%;
   border-collapse: collapse;
   font-size: 0.85rem;
   background: #fff;
@@ -143,10 +142,15 @@ table.attempts {
 
 table.attempts th,
 table.attempts td {
-  padding: 0.35rem 0.6rem;
+  padding: 0.35rem 0.8rem;
   border-bottom: 1px solid #eee;
   text-align: left;
   vertical-align: top;
+}
+
+table.attempts th:first-child,
+table.attempts td:first-child {
+  text-align: right;
 }
 
 table.attempts th {

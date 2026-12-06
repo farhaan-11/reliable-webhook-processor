@@ -7,7 +7,10 @@ type ClaimedEvent = {
   eventId: string;
   orderId: string;
   simulate?: string;
+  // attemptNumber is cumulative across all retries; I use it to identify the event_attempts row.
   attemptNumber: number;
+  // attemptCount is the current cycle's budget usage; manual retry resets it so my retry limit works.
+  attemptCount: number;
   maxAttempts: number;
 };
 
@@ -68,10 +71,13 @@ export class WorkerService {
       await client.query('BEGIN');
 
       const picked = await client.query(
-        `SELECT event_id, payload, attempt_count, max_attempts
-         FROM events
-         WHERE state = 'pending' AND next_attempt_at <= now()
-         ORDER BY next_attempt_at
+        `SELECT e.event_id, e.payload, e.attempt_count, e.max_attempts,
+                COALESCE((SELECT MAX(ea.attempt_number)
+                          FROM event_attempts ea
+                          WHERE ea.event_id = e.event_id), 0) AS last_attempt_number
+         FROM events e
+         WHERE e.state = 'pending' AND e.next_attempt_at <= now()
+         ORDER BY e.next_attempt_at
          FOR UPDATE SKIP LOCKED
          LIMIT 1`,
       );
@@ -82,7 +88,10 @@ export class WorkerService {
       }
 
       const row = picked.rows[0];
-      const attemptNumber = row.attempt_count + 1;
+      // attemptCount = cycle budget (resets on manual retry).
+      // attemptNumber = cumulative counter from event_attempts (never resets).
+      const attemptCount = row.attempt_count + 1;
+      const attemptNumber = row.last_attempt_number + 1;
       const lockedUntil = new Date(Date.now() + this.leaseMs);
 
       await client.query(
@@ -93,7 +102,7 @@ export class WorkerService {
              attempt_count = $3,
              updated_at = now()
          WHERE event_id = $4`,
-        [this.workerId, lockedUntil, attemptNumber, row.event_id],
+        [this.workerId, lockedUntil, attemptCount, row.event_id],
       );
 
       await client.query(
@@ -109,6 +118,7 @@ export class WorkerService {
         orderId: row.payload.orderId,
         simulate: row.payload.simulate,
         attemptNumber,
+        attemptCount,
         maxAttempts: row.max_attempts,
       };
     } catch (err) {
@@ -154,10 +164,11 @@ export class WorkerService {
   }
 
   // transaction C: failed attempt — retry with backoff, or give up.
+  // I use attemptCount (cycle budget) here, not attemptNumber (cumulative), so manual retry gets a fresh budget.
   private async markFailure(e: ClaimedEvent, err: Error): Promise<void> {
-    const isDone = e.attemptNumber >= e.maxAttempts;
+    const isDone = e.attemptCount >= e.maxAttempts;
     const nextState = isDone ? 'permanently_failed' : 'pending';
-    const backoffSec = Math.min(2 ** e.attemptNumber, 60);
+    const backoffSec = Math.min(2 ** e.attemptCount, 60);
     const nextAttemptAt = new Date(Date.now() + backoffSec * 1000);
 
     const client = await this.pool.connect();

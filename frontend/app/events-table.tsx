@@ -1,7 +1,8 @@
 'use client';
 
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState, useTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 type EventRow = {
   eventId: string;
@@ -35,10 +36,46 @@ export function EventsTable({
   total: number;
   page: number;
 }) {
+  const router = useRouter();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [attemptsMap, setAttemptsMap] = useState<Record<string, AttemptsState>>(
     {},
   );
+  const [retrying, setRetrying] = useState<Set<string>>(new Set());
+  const [isPending, startTransition] = useTransition();
+
+  // Steps: mark retrying, POST retry, refresh table inside the transition.
+  // The transition keeps isPending=true through the server re-render so
+  // the button stays "Retrying..." right until the new state paints.
+  function handleRetry(eventId: string) {
+    setRetrying((prev) => new Set(prev).add(eventId));
+    startTransition(async () => {
+      try {
+        const res = await fetch(`/api/events/${eventId}/retry`, {
+          method: 'POST',
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as
+            | { message?: string }
+            | null;
+          alert(`Retry failed: ${body?.message ?? `status ${res.status}`}`);
+          return;
+        }
+        router.refresh();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'unknown error';
+        alert(`Retry failed: ${msg}`);
+      }
+    });
+  }
+
+  // I clear the retrying marker once the transition completes so the
+  // button stops showing "Retrying..." only after the row has repainted.
+  useEffect(() => {
+    if (!isPending && retrying.size > 0) {
+      setRetrying(new Set());
+    }
+  }, [isPending, retrying]);
 
   // Steps: open -> fetch; close -> just collapse.
   async function toggle(eventId: string) {
@@ -115,10 +152,14 @@ export function EventsTable({
                   <td>{formatTime(e.createdAt)}</td>
                   <td>
                     <button
-                      disabled={e.state !== 'permanently_failed'}
+                      disabled={
+                        e.state !== 'permanently_failed' ||
+                        retrying.has(e.eventId)
+                      }
                       className="retry-btn"
+                      onClick={() => handleRetry(e.eventId)}
                     >
-                      Retry
+                      {retrying.has(e.eventId) ? 'Retrying…' : 'Retry'}
                     </button>
                   </td>
                 </tr>

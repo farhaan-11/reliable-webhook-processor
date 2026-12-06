@@ -47,7 +47,7 @@ Two important ideas:
 - **No duplicate events saved** — `events.event_id` is the primary key, and I use `INSERT ... ON CONFLICT DO NOTHING`. Two POSTs with the same id can't both make a row.
 - **No duplicate business action** — `processed_orders.event_id` is also a primary key. Even if two workers somehow run the same event (for example, a slow handler that runs past its lease), only one `processed_orders` row can land. The second insert hits the PK, and the handler catches that error.
 - **Two workers never pick the same row in the normal case** — the claim query is `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1`. If one worker is already holding a row lock, the other just skips that row.
-- **Crash recovery is safe** — every claim writes `locked_until = now() + 30s`. On the next tick, any worker looks for `state = 'processing' AND locked_until < now()` and picks the row up again. The `processed_orders` PK stops a second row even if the crash happened right after the insert went through.
+- **Crash recovery is safe** — every claim writes `locked_until = now() + 30s`. On the next tick, any worker looks for `state = 'processing' AND locked_until < now()` and picks the row up again. The `processed_orders` PK stops a second row even if the crash happened right after the insert went through. A crash counts as a failed attempt, so it uses up the retry budget too and an event that keeps crashing workers still ends `permanently_failed`.
 
 ## Known limitations
 
@@ -57,7 +57,9 @@ Two important ideas:
 - **Ops page does not auto-refresh** — the Refresh button runs a fresh server fetch, but there is no polling. After a manual retry, wait a few seconds for the worker tick, then click Refresh.
 - **Tests wipe the DB** — `npm test` runs `TRUNCATE` on all three tables in `beforeEach`.
 - **Retry logic has no unit test** — demo scenarios 2 and 3 cover it end-to-end. A unit test would have to wait for the 2^n backoff ticks, which is slow and flaky.
-- **Burst 500 scenario not shipped** — a stretch goal, skipped for time.
+- **`fail_then_succeed:N` with N at or above `MAX_ATTEMPTS`** — for example `fail_then_succeed:100` uses up all 5 attempts and ends `permanently_failed`. A manual retry continues from attempt 6, so it would need many retries to reach the success attempt.
+- **A killed worker stays down** — `restart: unless-stopped` brings a worker back after the process itself crashes, but Docker treats `docker kill` as a manual stop. Reclaim still works with one worker; run `docker compose start <worker>` to bring it back.
+- **Times on the ops page are UTC** — they are not converted to the browser's timezone.
 
 ## Decisions
 
@@ -65,7 +67,7 @@ Two important ideas:
 - **Raw SQL, no ORM** — full control over the claim query, and easy to read and explain in an interview.
 - **One `pending` state for both fresh and retry-wait rows** — the difference is just `next_attempt_at <= now()`. Fewer states to keep in my head.
 - **I store the event body as `type TEXT` + `payload JSONB`** — I can filter on `type` and put an index on it, while the shape of the payload can change without a schema change.
-- **One event per worker tick** — if a worker crashes, only one event is in progress at that moment. Picking a batch would lose more if a worker crashes.
+- **One event per worker tick** — if a worker crashes, only one event is in progress at that moment. Picking a batch would lose more if a worker crashes. A worker only sleeps `POLL_INTERVAL_MS` when it finds nothing to do, so a backlog drains without a pause between events.
 - **Retry limit comes from the `MAX_ATTEMPTS` env (default 5) and is copied onto each row** — the API writes it into `events.max_attempts` on insert and on manual retry. Workers read the budget from the row, so an event keeps the budget it started with even if the env changes.
 - **Fencing guard left for later** — I know there is a gap in `markSuccess` / `markFailure`. The PK on `processed_orders` keeps correctness safe, and I did not want to add a lease-renewal pattern just to tidy state.
 
@@ -75,12 +77,18 @@ The ops page at http://localhost:3000 shows every event's state, attempts, error
 
 ### 1. Duplicate event
 
-Send the same event twice. The ops page shows one row, `state=succeeded`, `attempt_count=1`.
+Send the same event 10 times at once. All 10 get `202`, and `processed_orders` has exactly one row for it.
 
 ```powershell
 $b = '{"eventId":"evt_demo_dup","type":"order.created","data":{"orderId":"ORD-D1","customerId":"CUS-1","simulate":"ok"}}'
-Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $b -ContentType "application/json" -UseBasicParsing
-Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $b -ContentType "application/json" -UseBasicParsing
+Add-Type -AssemblyName System.Net.Http
+$client = New-Object System.Net.Http.HttpClient
+$posts = 1..10 | ForEach-Object { $client.PostAsync("http://localhost:3001/webhooks", (New-Object System.Net.Http.StringContent($b, [Text.Encoding]::UTF8, "application/json"))) }
+[Threading.Tasks.Task]::WaitAll($posts)
+$posts | ForEach-Object { [int]$_.Result.StatusCode }   # ten 202s
+
+Start-Sleep -Seconds 3
+docker compose exec postgres psql -U postgres -d webhooks -c "SELECT count(*) FROM processed_orders WHERE event_id='evt_demo_dup';"   # 1
 ```
 
 ### 2. Temporary failure
@@ -118,7 +126,7 @@ Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $e3 -
 
 ### 5. Worker crash
 
-Send a slow event, find which worker claimed it, kill that worker, then wait ~60s. The event ends with `state=succeeded`, `attempt_count=2`, one `processed_orders` row. Workers run with `restart: unless-stopped`, so the killed one comes back — reclaim works either way.
+Send a slow event, find which worker claimed it, kill that worker, then wait ~60s. The other worker reclaims it once the 30s lease runs out. The event ends with `state=succeeded`, `attempt_count=2`, and one `processed_orders` row. Attempt 1 shows `worker crashed (lease expired)` in the history.
 
 ```powershell
 $b = '{"eventId":"evt_demo_crash","type":"inventory.changed","data":{"orderId":"ORD-D5","customerId":"CUS-7","simulate":"slow:20"}}'
@@ -127,6 +135,27 @@ Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $b -C
 Start-Sleep -Seconds 3
 docker compose exec postgres psql -U postgres -d webhooks -c "SELECT locked_by FROM events WHERE event_id='evt_demo_crash';"
 docker compose kill worker-2  # replace with whatever locked_by showed
+
+Start-Sleep -Seconds 60
+docker compose exec postgres psql -U postgres -d webhooks -c "SELECT count(*) FROM processed_orders WHERE event_id='evt_demo_crash';"   # 1
+docker compose start worker-2  # a killed container stays down until you start it
+```
+
+### 6. Burst (stretch)
+
+Send 500 events at once. The API keeps answering `202` straight away, and every event reaches `succeeded` in about 15 seconds.
+
+```powershell
+Add-Type -AssemblyName System.Net.Http
+$client = New-Object System.Net.Http.HttpClient
+$posts = 1..500 | ForEach-Object {
+  $b = '{"eventId":"evt_burst_' + $_ + '","type":"order.created","data":{"orderId":"ORD-B' + $_ + '","customerId":"CUS-B"}}'
+  $client.PostAsync("http://localhost:3001/webhooks", (New-Object System.Net.Http.StringContent($b, [Text.Encoding]::UTF8, "application/json")))
+}
+[Threading.Tasks.Task]::WaitAll($posts)
+
+Start-Sleep -Seconds 15
+docker compose exec postgres psql -U postgres -d webhooks -c "SELECT state, count(*) FROM events WHERE event_id LIKE 'evt_burst_%' GROUP BY state;"
 ```
 
 ## What I'd do next
@@ -135,7 +164,7 @@ In priority order, if I had more time:
 
 - **Add the fencing guard** to `markSuccess` / `markFailure` — a `WHERE locked_by = $workerId` on those updates closes the `slow:N` > lease gap I already know about. Safety first.
 - **A retry unit test on the worker service** with time injected so the 2^n backoff waits don't make it slow and flaky. This is the biggest untested piece of the system.
-- **Burst 500 scenario** — the stretch I skipped. Run it, measure throughput, tune `POLL_INTERVAL_MS` if the two workers can't keep up.
+- **Claim a small batch per tick** — 500 quick events finish in about 15s now, but slow handlers still hold a worker for the whole run. Claiming a few rows per tick and running them in parallel would raise throughput without adding containers.
 - **Basic health and metrics** — a `/health` endpoint, and simple counters per worker for events claimed, succeeded, failed, and reclaimed.
 - **Alerting** — trigger when the `permanently_failed` count jumps, or a lease has been stuck for too long.
 

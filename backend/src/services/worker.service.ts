@@ -45,8 +45,9 @@ export class WorkerService {
     this.running = false;
   }
 
-  // one tick: claim, run handler, mark succeeded or failed.
+  // one tick: reclaim any stuck event, then claim, run handler, mark succeeded or failed.
   private async tick(): Promise<void> {
+    await this.reclaim();
     const claimed = await this.claim();
     if (!claimed) return;
 
@@ -191,6 +192,69 @@ export class WorkerService {
       } else {
         this.log.warn(`${e.eventId} failed (attempt ${e.attemptNumber}), retry in ${backoffSec}s`);
       }
+    } catch (dbErr) {
+      await client.query('ROLLBACK');
+      throw dbErr;
+    } finally {
+      client.release();
+    }
+  }
+
+  // transaction D: reclaim one stuck event (lease expired), release lease,
+  // close its open attempt row as a crashed failure.
+  private async reclaim(): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const picked = await client.query(
+        `SELECT event_id, attempt_count, locked_by, locked_until
+         FROM events
+         WHERE state = 'processing' AND locked_until < now()
+         ORDER BY locked_until
+         FOR UPDATE SKIP LOCKED
+         LIMIT 1`,
+      );
+
+      if (picked.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return;
+      }
+
+      const row = picked.rows[0];
+      const backoffSec = Math.min(2 ** row.attempt_count, 60);
+      const nextAttemptAt = new Date(Date.now() + backoffSec * 1000);
+      const expiredAgoSec = Math.round(
+        (Date.now() - new Date(row.locked_until).getTime()) / 1000,
+      );
+      const errMsg = 'worker crashed (lease expired)';
+
+      await client.query(
+        `UPDATE events
+         SET state = 'pending',
+             locked_by = NULL,
+             locked_until = NULL,
+             next_attempt_at = $1,
+             last_error = $2,
+             updated_at = now()
+         WHERE event_id = $3`,
+        [nextAttemptAt, errMsg, row.event_id],
+      );
+
+      await client.query(
+        `UPDATE event_attempts
+         SET finished_at = now(),
+             result = 'failure',
+             error = $1
+         WHERE event_id = $2 AND finished_at IS NULL`,
+        [errMsg, row.event_id],
+      );
+
+      await client.query('COMMIT');
+
+      this.log.warn(
+        `reclaimed ${row.event_id} from ${row.locked_by} (lease expired ${expiredAgoSec}s ago), retry in ${backoffSec}s`,
+      );
     } catch (dbErr) {
       await client.query('ROLLBACK');
       throw dbErr;

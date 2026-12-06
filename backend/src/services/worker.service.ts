@@ -33,12 +33,16 @@ export class WorkerService {
     this.log.log(`${this.workerId} started, polling every ${this.pollMs}ms`);
 
     while (this.running) {
+      // I only sleep when there was nothing to do, so a backlog drains without a 1s gap per event.
+      let didWork = false;
       try {
-        await this.tick();
+        didWork = await this.tick();
       } catch (err: any) {
         this.log.error(`tick failed: ${err.message}`);
       }
-      await new Promise((r) => setTimeout(r, this.pollMs));
+      if (!didWork) {
+        await new Promise((r) => setTimeout(r, this.pollMs));
+      }
     }
 
     this.log.log(`${this.workerId} stopped`);
@@ -49,10 +53,11 @@ export class WorkerService {
   }
 
   // one tick: reclaim any stuck event, then claim, run handler, mark succeeded or failed.
-  private async tick(): Promise<void> {
+  // Returns true when an event was claimed.
+  private async tick(): Promise<boolean> {
     await this.reclaim();
     const claimed = await this.claim();
-    if (!claimed) return;
+    if (!claimed) return false;
 
     this.log.log(`claimed ${claimed.eventId} (attempt ${claimed.attemptNumber})`);
 
@@ -62,6 +67,7 @@ export class WorkerService {
     } catch (err: any) {
       await this.markFailure(claimed, err);
     }
+    return true;
   }
 
   // transaction A: lock one pending row, mark processing, open attempt row.

@@ -219,7 +219,7 @@ export class WorkerService {
       await client.query('BEGIN');
 
       const picked = await client.query(
-        `SELECT event_id, attempt_count, locked_by, locked_until
+        `SELECT event_id, attempt_count, max_attempts, locked_by, locked_until
          FROM events
          WHERE state = 'processing' AND locked_until < now()
          ORDER BY locked_until
@@ -233,6 +233,9 @@ export class WorkerService {
       }
 
       const row = picked.rows[0];
+      // A crash counts as a failed attempt, so I apply the same budget check as markFailure.
+      const isDone = row.attempt_count >= row.max_attempts;
+      const nextState = isDone ? 'permanently_failed' : 'pending';
       const backoffSec = Math.min(2 ** row.attempt_count, 60);
       const nextAttemptAt = new Date(Date.now() + backoffSec * 1000);
       const expiredAgoSec = Math.round(
@@ -242,14 +245,14 @@ export class WorkerService {
 
       await client.query(
         `UPDATE events
-         SET state = 'pending',
+         SET state = $1,
              locked_by = NULL,
              locked_until = NULL,
-             next_attempt_at = $1,
-             last_error = $2,
+             next_attempt_at = $2,
+             last_error = $3,
              updated_at = now()
-         WHERE event_id = $3`,
-        [nextAttemptAt, errMsg, row.event_id],
+         WHERE event_id = $4`,
+        [nextState, nextAttemptAt, errMsg, row.event_id],
       );
 
       await client.query(
@@ -263,9 +266,15 @@ export class WorkerService {
 
       await client.query('COMMIT');
 
-      this.log.warn(
-        `reclaimed ${row.event_id} from ${row.locked_by} (lease expired ${expiredAgoSec}s ago), retry in ${backoffSec}s`,
-      );
+      if (isDone) {
+        this.log.warn(
+          `reclaimed ${row.event_id} from ${row.locked_by} (lease expired ${expiredAgoSec}s ago), permanently failed after ${row.attempt_count} attempts`,
+        );
+      } else {
+        this.log.warn(
+          `reclaimed ${row.event_id} from ${row.locked_by} (lease expired ${expiredAgoSec}s ago), retry in ${backoffSec}s`,
+        );
+      }
     } catch (dbErr) {
       await client.query('ROLLBACK');
       throw dbErr;

@@ -16,8 +16,6 @@ Once all five services are up, open these:
 - Backend API: http://localhost:3001
 - Postgres: localhost:5432 (user `postgres`, password `postgres`, database `webhooks`)
 
-The ops page shows every event, its state, and its attempt history. Use it to see the system working.
-
 ## Architecture
 
 The project has four parts:
@@ -27,23 +25,7 @@ The project has four parts:
 - **Postgres** — the only shared state. Three tables: `events` (one row per webhook), `processed_orders` (one row per successful event), `event_attempts` (one row per try, for history).
 - **Frontend** (Next.js) — a single ops page to see events and retry failed ones.
 
-Happy path for one event:
-
-```
-POST /webhooks
-      |
-      v
-events row (state = pending)
-      |
-      v
-worker picks the row (SELECT ... FOR UPDATE SKIP LOCKED, sets a lease)
-      |
-      v
-handler runs (reads simulate, inserts into processed_orders on success)
-      |
-      v
-events row (state = succeeded, lease cleared)
-```
+Happy path for one event: a POST creates an `events` row in state `pending`. A worker claims it with `SELECT ... FOR UPDATE SKIP LOCKED` and writes a lease (`locked_until = now() + 30s`). The handler runs — on success it inserts into `processed_orders` and the row moves to `succeeded`.
 
 Two important ideas:
 
@@ -63,7 +45,7 @@ Two important ideas:
 ## Correctness guarantees
 
 - **No duplicate events saved** — `events.event_id` is the primary key, and I use `INSERT ... ON CONFLICT DO NOTHING`. Two POSTs with the same id can't both make a row.
-- **No duplicate business action** — `processed_orders.event_id` is also a primary key. SKIP LOCKED (below) stops two workers from picking the same row in the first place. But even if two workers somehow run the same event (for example, a slow handler that runs past its lease), only one `processed_orders` row can land. The second insert hits the PK, and the handler catches that error.
+- **No duplicate business action** — `processed_orders.event_id` is also a primary key. Even if two workers somehow run the same event (for example, a slow handler that runs past its lease), only one `processed_orders` row can land. The second insert hits the PK, and the handler catches that error.
 - **Two workers never pick the same row in the normal case** — the claim query is `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1`. If one worker is already holding a row lock, the other just skips that row.
 - **Crash recovery is safe** — every claim writes `locked_until = now() + 30s`. On the next tick, any worker looks for `state = 'processing' AND locked_until < now()` and picks the row up again. The `processed_orders` PK stops a second row even if the crash happened right after the insert went through.
 
@@ -73,7 +55,7 @@ Two important ideas:
 - **No fencing check in `markSuccess` / `markFailure`** — in the case above, the original worker wakes up and blindly updates the `events` row. The state can flip around a bit before settling. The PK on `processed_orders` still keeps us to one business action. A proper check would add `WHERE locked_by = $workerId` to those updates; I left it for later.
 - **`last_error` is not cleared on success** — I left this on purpose. The ops page then shows that the event was flaky before, even once it eventually succeeded. The per-attempt detail is in `event_attempts` if you need more.
 - **Ops page does not auto-refresh** — the Refresh button runs a fresh server fetch, but there is no polling. After a manual retry, wait a few seconds for the worker tick, then click Refresh.
-- **Tests wipe the DB** — `npm test` runs `TRUNCATE` on all three tables in `beforeEach`. If you want demo data in the ops page, run the tests first, then re-send the demo webhooks.
+- **Tests wipe the DB** — `npm test` runs `TRUNCATE` on all three tables in `beforeEach`.
 - **Retry logic has no unit test** — demo scenarios 2 and 3 cover it end-to-end. A unit test would have to wait for the 2^n backoff ticks, which is slow and flaky.
 - **Burst 500 scenario not shipped** — a stretch goal, skipped for time.
 
@@ -103,7 +85,7 @@ Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $b -C
 
 ### 2. Temporary failure
 
-Fails twice, succeeds on the third try. After ~15s the state is `succeeded` with 3 attempts. Expand the row to see two `failure` rows and one `success`.
+Fails twice, succeeds on the third try. After ~15s the state is `succeeded` with 3 attempts.
 
 ```powershell
 $b = '{"eventId":"evt_demo_temp","type":"payment.received","data":{"orderId":"ORD-D2","customerId":"CUS-2","simulate":"fail_then_succeed:2"}}'
@@ -123,7 +105,7 @@ Click **Retry** on the ops page to give the event a fresh budget — attempt num
 
 ### 4. Parallel processing
 
-Three slow events sent at once. Both `worker-1` and `worker-2` show up in the attempt rows — the events are spread across both workers, not picked up by one.
+Three slow events sent at once. Both `worker-1` and `worker-2` show up in the attempt rows.
 
 ```powershell
 $e1 = '{"eventId":"evt_demo_par1","type":"order.created","data":{"orderId":"ORD-P1","customerId":"CUS-1","simulate":"slow:5"}}'
@@ -136,7 +118,7 @@ Invoke-WebRequest -Uri "http://localhost:3001/webhooks" -Method Post -Body $e3 -
 
 ### 5. Worker crash
 
-Send a slow event. Find which worker claimed it, kill that worker, then wait ~60s. The ops page ends with `state=succeeded`, `attempt_count=2`, and `last_error='worker crashed (lease expired)'`. One `processed_orders` row, not two.
+Send a slow event, find which worker claimed it, kill that worker, then wait ~60s. The event ends with `state=succeeded`, `attempt_count=2`, one `processed_orders` row. Workers run with `restart: unless-stopped`, so the killed one comes back — reclaim works either way.
 
 ```powershell
 $b = '{"eventId":"evt_demo_crash","type":"inventory.changed","data":{"orderId":"ORD-D5","customerId":"CUS-7","simulate":"slow:20"}}'
@@ -146,8 +128,6 @@ Start-Sleep -Seconds 3
 docker compose exec postgres psql -U postgres -d webhooks -c "SELECT locked_by FROM events WHERE event_id='evt_demo_crash';"
 docker compose kill worker-2  # replace with whatever locked_by showed
 ```
-
-Workers run with `restart: unless-stopped`, so the killed worker comes back within a few seconds. The reclaim still works either way.
 
 ## What I'd do next
 

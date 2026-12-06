@@ -1,4 +1,13 @@
-import { Controller, Post, Get, Body, Query, HttpCode, Logger } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  Query,
+  Param,
+  HttpCode,
+  Logger,
+} from '@nestjs/common';
 import { EventsService } from '../services/events.service.js';
 import { WebhookDto } from '../dto/webhook.dto.js';
 import { ListEventsDto } from '../dto/list-events.dto.js';
@@ -30,5 +39,21 @@ export class EventsController {
   @Get('events')
   async list(@Query() query: ListEventsDto) {
     return this.events.list(query);
+  }
+
+  // I return the attempt history for one event. 404 when the event does not exist.
+  @Get('events/:eventId/attempts')
+  async attempts(@Param('eventId') eventId: string) {
+    return this.events.listAttempts(eventId);
+  }
+
+  // I reset a permanently_failed event back to pending for the workers to pick up.
+  // 404 if missing, 409 if the event is in any other state.
+  @Post('events/:eventId/retry')
+  @HttpCode(200)
+  async retry(@Param('eventId') eventId: string) {
+    await this.events.retry(eventId);
+    this.logger.log(`manual retry queued for ${eventId}`);
+    return { status: 'retry_queued' };
   }
 }

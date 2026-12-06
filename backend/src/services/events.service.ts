@@ -1,4 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Pool } from 'pg';
 import { PG_POOL } from '../db/database.module.js';
 import { WebhookDto } from '../dto/webhook.dto.js';
@@ -21,6 +26,16 @@ export interface EventListResponse {
   total: number;
   page: number;
   limit: number;
+}
+
+// I describe one row of the attempt history for an event.
+export interface EventAttempt {
+  attemptNumber: number;
+  workerId: string;
+  startedAt: Date;
+  finishedAt: Date | null;
+  result: 'success' | 'failure' | null;
+  error: string | null;
 }
 
 @Injectable()
@@ -67,5 +82,63 @@ export class EventsService {
     const total = parseInt(countResult.rows[0].total, 10);
 
     return { events: listResult.rows, total, page, limit };
+  }
+
+  // I return the attempt history for one event, oldest attempt first.
+  // Existence check is separate so "event not found" is clearly different from "no attempts yet".
+  async listAttempts(eventId: string): Promise<EventAttempt[]> {
+    const exists = await this.pool.query(
+      `SELECT 1 FROM events WHERE event_id = $1`,
+      [eventId],
+    );
+    if (exists.rowCount === 0) {
+      throw new NotFoundException(`event ${eventId} not found`);
+    }
+
+    const result = await this.pool.query(
+      `SELECT attempt_number AS "attemptNumber",
+              worker_id      AS "workerId",
+              started_at     AS "startedAt",
+              finished_at    AS "finishedAt",
+              result,
+              error
+         FROM event_attempts
+        WHERE event_id = $1
+        ORDER BY attempt_number ASC`,
+      [eventId],
+    );
+
+    return result.rows;
+  }
+
+  // I reset an event back to pending so workers can pick it up again.
+  // Only permanently_failed events may be retried. event_attempts rows are untouched so attempt_number stays cumulative.
+  async retry(eventId: string): Promise<void> {
+    // Conditional UPDATE: atomic, race-safe (no worker reclaim window between read and write).
+    const updated = await this.pool.query(
+      `UPDATE events
+          SET state           = 'pending',
+              attempt_count   = 0,
+              max_attempts    = 5,
+              next_attempt_at = now(),
+              last_error      = NULL,
+              updated_at      = now()
+        WHERE event_id = $1 AND state = 'permanently_failed'`,
+      [eventId],
+    );
+
+    if (updated.rowCount === 1) return;
+
+    // UPDATE skipped — either the event is missing or it's in the wrong state. I look up which.
+    const current = await this.pool.query(
+      `SELECT state FROM events WHERE event_id = $1`,
+      [eventId],
+    );
+    if (current.rowCount === 0) {
+      throw new NotFoundException(`event ${eventId} not found`);
+    }
+    throw new ConflictException(
+      `cannot retry: event is in state ${current.rows[0].state}`,
+    );
   }
 }

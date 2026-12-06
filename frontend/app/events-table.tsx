@@ -206,36 +206,38 @@ function AttemptsPanel({ state }: { state: AttemptsState | undefined }) {
     return <p className="attempts-status">No attempts yet.</p>;
   }
   return (
-    <table className="attempts">
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Worker</th>
-          <th>Started</th>
-          <th>Duration</th>
-          <th>Result</th>
-          <th>Error</th>
-        </tr>
-      </thead>
-      <tbody>
-        {state.map((a) => (
-          <tr key={a.attemptNumber}>
-            <td>{a.attemptNumber}</td>
-            <td>{a.workerId}</td>
-            <td>{formatTime(a.startedAt)}</td>
-            <td>{formatDuration(a.startedAt, a.finishedAt)}</td>
-            <td>
-              {a.result ? (
-                <span className={`badge badge-${a.result}`}>{a.result}</span>
-              ) : (
-                '—'
-              )}
-            </td>
-            <td className="attempt-error">{a.error ?? '—'}</td>
+    <div className="attempts-scroll">
+      <table className="attempts">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Worker</th>
+            <th>Started</th>
+            <th>Duration</th>
+            <th>Result</th>
+            <th>Error</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {state.map((a) => (
+            <tr key={a.attemptNumber}>
+              <td>{a.attemptNumber}</td>
+              <td>{a.workerId}</td>
+              <td>{formatTime(a.startedAt)}</td>
+              <td>{formatDuration(a.startedAt, a.finishedAt)}</td>
+              <td>
+                {a.result ? (
+                  <span className={`badge badge-${a.result}`}>{a.result}</span>
+                ) : (
+                  '—'
+                )}
+              </td>
+              <td className="attempt-error">{a.error ?? '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

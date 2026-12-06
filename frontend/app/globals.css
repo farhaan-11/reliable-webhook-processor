@@ -134,10 +134,22 @@ tr.attempts-row > td {
   font-style: normal;
 }
 
+.attempts-scroll {
+  display: inline-block;
+  max-width: 100%;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
 table.attempts {
   border-collapse: collapse;
   font-size: 0.85rem;
   background: #fff;
+}
+
+table.attempts thead th {
+  position: sticky;
+  top: 0;
 }
 
 table.attempts th,

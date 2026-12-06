@@ -8,5 +8,8 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.spec.ts'],
+    // I run spec files serially because they all share one postgres DB and
+    // TRUNCATE between tests. Parallel files would race each other's cleanup.
+    fileParallelism: false,
   },
 });
